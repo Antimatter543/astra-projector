@@ -1,0 +1,9 @@
+/private/
+/build/
+*.apk
+*.idsig
+*.p12
+*.jks
+*.pcap*
+*.deb
+.env*
