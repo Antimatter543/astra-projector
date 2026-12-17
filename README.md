@@ -2,7 +2,7 @@
 
 **A privacy-first, offline-by-design Smart-TV launcher, hardware media player, and laptop/phone companion suite for budget Android projectors (tested on HY300 Ultra / Allwinner H726 / Android 14).**
 
-Keep questionable stock projector firmware **permanently off your home Wi-Fi and off the internet**, while still enjoying a clean couch streaming experience: posters, Movies & TV Shows, seasons & episodes, Continue Watching, subtitles, on-screen search, and phone/laptop remote control.
+Keep questionable stock projector firmware **permanently off your home Wi-Fi and off the internet**, while still enjoying a clean couch streaming experience: posters, Movies & TV Shows, seasons & episodes, Continue Watching, subtitles, on-screen search, live wireless laptop/browser window casting, and phone/laptop remote control.
 
 ![Astra Home on 1280×720 projector](docs/images/home.png)
 
@@ -22,10 +22,10 @@ Many inexpensive Android projectors ship with public test signing keys, permissi
 | Component | Runs On | Permissions | Role |
 |---|---|---|---|
 | **Astra Home** (`screen/`) | Projector | **Zero permissions** | 1280×720 twilight launcher, calibration test patterns, offline library preview, portable LuminaOS/MagCubic settings fallback |
-| **Astra Media** (`media/`) | Projector | **`INTERNET` only** | Hardware-accelerated player (`MediaPlayer` + 4 MiB aligned LRU `MediaDataSource`), pinned self-signed TLS, on-screen Search, Next Episode, native Canvas SRT/VTT subtitles, Continue Watching |
+| **Astra Media** (`media/`) | Projector | **`INTERNET` only** | Hardware-accelerated player (`MediaPlayer` + 4 MiB aligned LRU `MediaDataSource`), pinned self-signed TLS, on-screen Search, Next Episode, native Canvas SRT/VTT subtitles, Continue Watching, and **Live Cast** (`CastActivity` + loopback pinned-TLS `CastRelay`) |
 | **Astra Settings** (`settings/`) | Projector | **Zero permissions** | Recovery helper opening Android Developer Options / System Settings |
-| **Astra Media Server & Library** (`tools/astra_server.py`, `tools/library.py`, `tools/tls_session.py`, `tools/cast.py`) | Laptop | Loopback or `10.77.42.1` TLS only | Opt-in SQLite catalog, Movie & Season/Episode parser, lossless MKV→MP4 remux / 720p H.264/AAC transcode, bounded JPEG thumbnails, SRT/VTT cue parser, M5 isolated X11 window HLS cast |
-| **Astra Companion & Phone Web Remote** (`tools/companion.py`, `tools/web_dashboard.py`, `tools/remote.py`) | Laptop / Phone (Tailscale) | Local PyQt5 or Tailscale-only tokenized PWA | Manage approved folders, start Lab or Direct-TLS sessions, 1-click pairing, thumb-friendly phone remote with zero ADB keys on the phone |
+| **Astra Media Server & Library** (`tools/astra_server.py`, `tools/library.py`, `tools/tls_session.py`, `tools/cast.py`) | Laptop | Loopback or `10.77.42.1` TLS only | Opt-in SQLite catalog, Movie & Season/Episode parser, lossless MKV→MP4 remux / 720p H.264/AAC transcode, bounded JPEG thumbnails, SRT/VTT cue parser, live isolated X11 window HLS casting (VAAPI hardware H.264 + PipeWire desktop audio) |
+| **Astra Companion & Phone Web Remote** (`tools/companion.py`, `tools/web_dashboard.py`, `tools/remote.py`) | Laptop / Phone (Tailscale) | Local PyQt5 or Tailscale-only tokenized PWA | Manage approved folders, start Lab or Direct-TLS sessions, 1-click pairing, live laptop window cast picker, and thumb-friendly phone remote with zero ADB keys on the phone |
 
 ## Tested Build Matrix
 - **Tested:** HY300 Ultra · Allwinner H726 (`sun50iw15p1`, `h726-p2`) · Android 14 (SDK 34) · Build `Projector_20251031.192727` · 1280×720 native panel.

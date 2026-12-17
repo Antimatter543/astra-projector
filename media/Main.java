@@ -68,7 +68,8 @@ public final class Main extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (stage.mode != PAIR && SessionStore.getToken() == null) disconnect("");
-        else if (stage.mode == GRID) refreshQuietly();
+        // Also from the empty screen: returning from a cast must notice that it has ended.
+        else if (stage.mode == GRID || stage.mode == EMPTY) refreshQuietly();
     }
 
     @Override public void onWindowFocusChanged(boolean focus) {
@@ -273,7 +274,8 @@ public final class Main extends Activity {
                 final CatalogClient.Catalog found = catalog;
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
-                        if (found == null || mine != epoch || destroyed || stage.mode != GRID) return;
+                        if (found == null || mine != epoch || destroyed
+                                || (stage.mode != GRID && stage.mode != EMPTY)) return;
                         stage.show(found, true);
                     }
                 });
@@ -349,7 +351,8 @@ public final class Main extends Activity {
         final String[] labKeys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "Connect"};
         final String[] tlsKeys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "A", "B",
                 "C", "D", "E", "F", "Del", "Next"};
-        final float[] pillLeft = new float[7], pillRight = new float[7];
+        final float[] pillLeft = new float[8], pillRight = new float[8];
+        Shader castFill;    // Coral into gold across the Live Cast pill, rebuilt with the bar layout.
         /** A to Z, 0 to 9, then Space, Del, Clear and Done: four rows of ten. */
         final String[] searchKeys = new String[40];
         /** Full key hash baked in by tools/build.sh, or null on a generic build. */
@@ -390,6 +393,9 @@ public final class Main extends Activity {
         boolean searchBar;  // Focus was on the top bar when search opened.
         int skey;           // Focused search key.
         int pillsLaid;      // Pill count the top-bar layout was measured for.
+        float pillSize = 17, pillPad = 24;  // Top-bar text size and padding chosen by that layout.
+        boolean cast;       // The laptop is casting a window: the Live Cast pill and hero are shown.
+        String castTitle = "";
         String searchKeep;  // Item focused before search opened.
         String pendingPlay; // Next episode to start once the catalog has loaded.
         int focus, top;     // Focused tile and first visible row.
@@ -441,9 +447,25 @@ public final class Main extends Activity {
         /** The hex keys do nothing while the digits-only code is being typed. */
         boolean inert(int k) { return manual() && field == 1 && k >= 10 && k <= 15; }
         void resetField() { field = manual() && pin.length() < 12 ? 0 : 1; }
-        int pills() { return rich ? 7 : 3; }
-        /** Negative for a filter tab, then 0 Search, 1 Refresh, 2 Disconnect. */
-        int pillAction(int i) { return i - (pills() - 3); }
+        int tabs() { return rich ? TABS.length : 0; }
+        int pills() { return tabs() + 3 + (cast ? 1 : 0); }
+        /**
+         * Negative for a filter tab, 0 Search, 1 Refresh, 2 Disconnect, 3 Live Cast. The cast pill
+         * sits first among the actions, right after the tabs, so the tab indexes never move.
+         */
+        int pillAction(int i) {
+            int first = tabs();
+            if (i < first) return i - first;
+            if (!cast) return i - first;
+            return i == first ? 3 : i - first - 1;
+        }
+        /** The pill that carries an action, or the first action pill if it is not shown. */
+        int pillFor(int action) {
+            for (int i = 0; i < pills(); i++) if (pillAction(i) == action) return i;
+            return tabs();
+        }
+        /** The empty screen has Watch Now ahead of Refresh and Disconnect while a cast is live. */
+        int buttons() { return mode == EMPTY && cast ? 3 : 2; }
         int visible() { return search ? 4 : 8; }
 
         String keyLabel(int k) {
@@ -452,7 +474,8 @@ public final class Main extends Activity {
 
         String pillLabel(int i) {
             int action = pillAction(i);
-            return action < 0 ? TABS[i] : action == 0 ? "Search" : action == 1 ? "Refresh" : "Disconnect";
+            return action < 0 ? TABS[i] : action == 0 ? "Search" : action == 1 ? "Refresh"
+                    : action == 2 ? "Disconnect" : "▶ Live Cast";
         }
 
         /** First 12 characters of the baked pin as the laptop prints its short pin. */
@@ -483,7 +506,8 @@ public final class Main extends Activity {
             art.evictAll();
             dropThumbs();
             focus = top = tab = pill = button = 0;
-            bar = rich = false;
+            bar = rich = cast = false;
+            castTitle = "";
             note(text, error);
         }
 
@@ -505,12 +529,19 @@ public final class Main extends Activity {
             if (restoreTop >= 0) top = restoreTop;
             restoreId = null;
             restoreTop = -1;
+            // The cast pill shifts the action pills, so the focused action is found again by name.
+            boolean barHeld = mode == GRID && bar;
+            int held = barHeld ? pillAction(pill) : 0;
+            boolean wasCast = cast;
             catalog = found;
+            cast = found.castActive;
+            castTitle = found.castTitle.isEmpty() ? "Laptop Window" : found.castTitle;
             rich = found.schema >= 2;
             for (CatalogClient.Item item : found.items) if (!item.kind.isEmpty()) rich = true;
             if (!rich) tab = 0;
             if (!quiet) thumbMissing.clear();
-            button = 0;
+            // A quiet refresh keeps the focused button unless the row of buttons itself changed.
+            if (!quiet || mode != EMPTY || cast != wasCast) button = 0;
             if (found.items.isEmpty()) {
                 items = found.items;
                 mode = EMPTY;
@@ -521,6 +552,12 @@ public final class Main extends Activity {
             mode = GRID;
             filter(keep);
             if (!quiet) bar = false;
+            if (barHeld && held >= 0) pill = pillFor(held == 3 && !cast ? 1 : held);
+            // A cast that is live when the library opens gets the focus: one OK starts it.
+            if (!quiet && cast && !wasCast && pending == null) {
+                bar = true;
+                pill = pillFor(3);
+            }
             if (search) {
                 results = results && !items.isEmpty();
             } else if (items.isEmpty()) {
@@ -659,6 +696,8 @@ public final class Main extends Activity {
                 text = results && !items.isEmpty() ? items.get(focus).title : "Search. " + searchKeys[skey];
             } else if (mode == GRID) {
                 text = bar ? pillLabel(pill) : items.isEmpty() ? "No videos here" : items.get(focus).title;
+            } else if (mode == EMPTY && cast) {
+                text = button == 0 ? "Watch Live Cast. " + castTitle : button == 1 ? "Refresh" : "Disconnect";
             } else if (mode == EMPTY) text = "No videos in this session";
             else if (mode == ERROR) text = "Laptop unavailable";
             else text = "Loading library";
@@ -763,6 +802,11 @@ public final class Main extends Activity {
             startActivityForResult(intent, REQ_PLAY);
         }
 
+        /** The cast player gets a display title only. The token stays in SessionStore. */
+        void watchCast() {
+            startActivity(new Intent(Main.this, CastActivity.class).putExtra("cast_title", castTitle));
+        }
+
         void activate() {
             if (mode == PAIR) {
                 if (strip && onCustom) toggleCustom();
@@ -779,9 +823,15 @@ public final class Main extends Activity {
                     describe();
                 } else if (action == 0) openSearch();
                 else if (action == 1) load();
+                else if (action == 3) watchCast();
                 else onBackPressed();
-            } else if (button == 0) load();
-            else onBackPressed();
+            } else {
+                // Watch Now comes first when it is offered; Refresh or Retry and Disconnect follow.
+                int choice = button - (buttons() - 2);
+                if (choice < 0) watchCast();
+                else if (choice == 0) load();
+                else onBackPressed();
+            }
         }
 
         // ---- Input ----
@@ -871,7 +921,7 @@ public final class Main extends Activity {
                     key = row * columns + col;
                 }
             } else if (mode == EMPTY || mode == ERROR) {
-                if (dx != 0) button = dx > 0 ? 1 : 0;
+                button = Math.max(0, Math.min(buttons() - 1, button + dx));
             } else if (search && !results) {
                 int col = skey % 10, row = skey / 10;
                 if (dy > 0 && row == 3) {
@@ -948,7 +998,7 @@ public final class Main extends Activity {
                     if (box.contains(x, y)) { bar = false; results = search; focus = i; describe(); play(); break; }
                 }
             } else {
-                for (int i = 0; i < 2; i++) {
+                for (int i = 0; i < buttons(); i++) {
                     buttonBox(i);
                     if (box.contains(x, y)) { button = i; describe(); activate(); break; }
                 }
@@ -992,22 +1042,37 @@ public final class Main extends Activity {
             }
         }
 
-        /** Pills are sized to their labels and end at 1068, clear of the clock. Tabs sit apart from actions. */
+        /**
+         * Pills are sized to their labels and end at 1068, clear of the clock. Tabs sit apart from
+         * actions. Seven pills just fit between the wordmark (396) and there; the Live Cast pill
+         * makes eight, so the row steps down to a tighter size until it fits instead of overflowing.
+         */
         void pillBox(int i) {
-            int n = pills();
+            int n = pills(), first = tabs();
             if (pillsLaid != n) {
+                final float[][] steps = {{17, 24, 6, 14}, {16, 18, 4, 10}, {15, 14, 3, 8}, {14, 10, 2, 6}};
+                float gap = 6, apart = 14, total = 0;
                 p.setTypeface(medium);
-                p.setTextSize(17);
-                float total = 0;
-                for (int j = 0; j < n; j++) {
-                    total += p.measureText(pillLabel(j)) + 24 + (j > 0 ? 6 : 0) + (j > 0 && pillAction(j) == 0 ? 8 : 0);
+                for (float[] step : steps) {
+                    pillSize = step[0];
+                    pillPad = step[1];
+                    gap = step[2];
+                    apart = step[3];
+                    p.setTextSize(pillSize);
+                    total = 0;
+                    for (int j = 0; j < n; j++) {
+                        total += p.measureText(pillLabel(j)) + pillPad + (j == 0 ? 0 : j == first ? apart : gap);
+                    }
+                    if (total <= 1068 - 396) break;
                 }
                 float x = Math.max(396, 1068 - total);
                 for (int j = 0; j < n; j++) {
-                    if (j > 0) x += pillAction(j) == 0 ? 14 : 6;
+                    if (j > 0) x += j == first ? apart : gap;
                     pillLeft[j] = x;
-                    x += p.measureText(pillLabel(j)) + 24;
+                    x += p.measureText(pillLabel(j)) + pillPad;
                     pillRight[j] = x;
+                    if (pillAction(j) == 3) castFill = new LinearGradient(pillLeft[j], 0, x, 0, 0xffef966c,
+                            0xffffc574, Shader.TileMode.CLAMP);
                 }
                 pillsLaid = n;
             }
@@ -1025,7 +1090,7 @@ public final class Main extends Activity {
         }
 
         void buttonBox(int i) {
-            float x = 430 + 220 * i;
+            float x = (buttons() == 3 ? 320 : 430) + 220 * i;
             box.set(x, 410, x + 200, 466);
         }
 
@@ -1092,6 +1157,20 @@ public final class Main extends Activity {
             for (int i = 2; i < xy.length; i += 2) path.lineTo(xy[i], xy[i + 1]);
             path.close();
             c.drawPath(path, p);
+        }
+
+        /**
+         * The Live Cast pill at rest: a soft halo and a coral-to-gold body, so it reads as the one
+         * live thing in the bar. Focused, it takes the usual gold fill and ivory frame like any pill.
+         */
+        void livePill(Canvas c, String label) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0x33ffc574);
+            c.drawRoundRect(box.left - 4, box.top - 4, box.right + 4, box.bottom + 4, 25, 25, p);
+            p.setShader(castFill);
+            c.drawRoundRect(box, 21, 21, p);
+            p.setShader(null);
+            centered(c, label, box.centerX(), box.centerY() + pillSize * .36f, pillSize, ink, true);
         }
 
         /** A control that is selected or unavailable rather than focused. */
@@ -1167,6 +1246,8 @@ public final class Main extends Activity {
             } else if (mode == LOADING) {
                 centered(c, "Loading library…", 640, 350, 34, white, true);
                 left = "";
+            } else if (mode == EMPTY && cast) {
+                castHero(c);
             } else {
                 boolean empty = mode == EMPTY;
                 centered(c, empty ? "No videos in this session" : "Laptop unavailable", 640, 318, 44, white, true);
@@ -1181,6 +1262,31 @@ public final class Main extends Activity {
             p.setTextAlign(Paint.Align.RIGHT);
             text(c, right, 1212, 690, 19, soft, false);
             p.setTextAlign(Paint.Align.LEFT);
+        }
+
+        /** No library items, but the laptop is casting: the cast is the whole screen's offer. */
+        void castHero(Canvas c) {
+            box.set(240, 206, 1040, 506);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xe6091c2a);
+            c.drawRoundRect(box, 28, 28, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.5f);
+            p.setColor(0x88ffd18e);
+            c.drawRoundRect(box, 28, 28, p);
+            p.setTypeface(medium);
+            p.setTextSize(16);
+            // chip() pads its label by 24, so this centres it on the card.
+            chip(c, "LIVE CAST", 640 - (p.measureText("LIVE CAST") + 24) / 2, 262, true);
+            p.setTypeface(medium);
+            p.setTextSize(36);
+            centered(c, fit("Watch Live Cast · " + castTitle, 730), 640, 326, 36, white, true);
+            centered(c, "Streaming a window from your laptop. No downloaded videos needed.", 640, 368, 21,
+                    soft, false);
+            for (int i = 0; i < 3; i++) {
+                buttonBox(i);
+                control(c, i == 0 ? "Watch Now" : i == 1 ? "Refresh" : "Disconnect", i == button, 18, 23);
+            }
         }
 
         void pairing(Canvas c) {
@@ -1267,8 +1373,9 @@ public final class Main extends Activity {
             for (int i = 0; i < pills(); i++) {
                 pillBox(i);
                 boolean hot = bar && pill == i;
-                if (!hot && (search ? pillAction(i) == 0 : rich && i == tab)) quiet(c, pillLabel(i), 21, 17, true);
-                else control(c, pillLabel(i), hot, 21, 17);
+                if (!hot && pillAction(i) == 3) livePill(c, pillLabel(i));
+                else if (!hot && (search ? pillAction(i) == 0 : rich && i == tab)) quiet(c, pillLabel(i), 21, pillSize, true);
+                else control(c, pillLabel(i), hot, 21, pillSize);
             }
             if (search) {
                 searchPanel(c);

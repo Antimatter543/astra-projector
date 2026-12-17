@@ -54,7 +54,10 @@ Next time you start `ProjectorLab` cleanly:
 
 ### Option C — Isolated Laptop Window Cast (M5) & HDMI Fallback
 - For any content best played in your laptop browser or desktop player, **HDMI** remains one click away in `Astra Home` and `Astra Remote`.
-- `tools/cast.py` + `tools/astra_server.py` also provide an isolated laptop-side X11 window → 720p H.264/AAC rolling HLS bridge with strictly allowlisted couch controls (`play_pause`, `seek_back`, `seek_forward`, `vol_up`, `vol_down`, `fullscreen`) targeted only at the selected window.
+- **Wireless Browser / Window Casting (`tools/cast.py` + `CastActivity`):**
+  1. Start a session in **Astra Media Companion** (or **Astra Web Control** on your phone over Tailscale) and click **Cast Laptop Window** to choose any visible X11 browser/player window.
+  2. The laptop captures that window + PipeWire desktop audio monitor, encodes 720p H.264/AAC using hardware GPU VAAPI (`h264_vaapi`, with automatic `libx264` fallback), and broadcasts `cast_active` over the pinned-TLS session.
+  3. On the projector, open **Astra Media** and select **`▶ Live Cast`** (works even with 0 local library files!). `CastRelay` enforces strict `.m3u8` playlist sanitization and pinned-TLS upstream fetches while routing remote keys (`OK` Play/Pause, `Left/Right` Seek, `Up/Down` Volume) strictly to the selected laptop window.
 
 
 ### Option D — Phone Remote over Tailscale (No Android App Required)

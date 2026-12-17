@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """M5 Astra Cast — isolated laptop-side playback & window-capture HLS bridge.
 
-Captures either an explicitly chosen laptop X11 window (+ PipeWire/Pulse audio)
-or a synthetic test-card stream on the laptop, encodes to HY300-friendly 720p
-H.264/AAC rolling HLS segments under private/cast-live/, and restricts remote
-playback controls to a fixed allowlist targeted strictly at the chosen window.
+Captures either an explicitly chosen laptop X11 window (+ PipeWire/Pulse desktop
+audio monitor) or a synthetic test-card stream on the laptop, encodes to
+HY300-friendly 720p H.264/AAC rolling HLS segments (using GPU h264_vaapi when
+available with automatic libx264 fallback), and restricts remote playback
+controls to a fixed allowlist targeted strictly at the chosen window.
 
 The projector never touches the internet, DNS, browser sessions, or arbitrary
 URLs/keystrokes.
@@ -30,6 +31,8 @@ ALLOWED_WINDOW_CONTROLS = {
     "vol_down": "Down",
     "fullscreen": "f",
 }
+VAAPI_DEVICE = "/dev/dri/renderD128"
+_vaapi_supported: bool | None = None
 
 
 def validate_cast_filename(name: str) -> str:
@@ -37,6 +40,70 @@ def validate_cast_filename(name: str) -> str:
     if not isinstance(name, str) or not SEGMENT_NAME_RE.fullmatch(name):
         raise ValueError("Disallowed cast artifact name")
     return name
+
+
+def detect_vaapi_h264() -> bool:
+    """Return True if /dev/dri/renderD128 supports h264_vaapi encoding."""
+    global _vaapi_supported
+    if _vaapi_supported is not None:
+        return _vaapi_supported
+    if not os.path.exists(VAAPI_DEVICE) or not shutil.which("ffmpeg"):
+        _vaapi_supported = False
+        return False
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-nostdin", "-y",
+                "-init_hw_device", f"vaapi=va:{VAAPI_DEVICE}",
+                "-f", "lavfi", "-i", "color=c=black:s=320x180:r=10",
+                "-t", "0.2",
+                "-vf", "format=nv12,hwupload",
+                "-c:v", "h264_vaapi",
+                "-f", "null", "-",
+            ],
+            check=True,
+            timeout=6,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        _vaapi_supported = True
+    except (OSError, subprocess.SubprocessError):
+        _vaapi_supported = False
+    return _vaapi_supported
+
+
+def detect_desktop_audio_source() -> str | None:
+    """Detect the PipeWire/Pulse default output sink monitor for desktop audio capture."""
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    if shutil.which("wpctl"):
+        try:
+            out = subprocess.check_output(
+                ["wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"],
+                env=env,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            ).decode(errors="replace")
+            m = re.search(r'node\.name\s*=\s*"([^"]+)"', out)
+            if m:
+                node = m.group(1).strip()
+                if re.fullmatch(r"[A-Za-z0-9._:/-]+", node):
+                    return f"{node}.monitor"
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if shutil.which("pactl"):
+        try:
+            sink = subprocess.check_output(
+                ["pactl", "get-default-sink"],
+                env=env,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            ).decode(errors="replace").strip()
+            if sink and re.fullmatch(r"[A-Za-z0-9._:/-]+", sink):
+                return f"{sink}.monitor"
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
 
 
 def list_x11_windows(display: str = ":0") -> list[dict]:
@@ -120,11 +187,14 @@ def build_ffmpeg_hls_command(
     fps: int = 24,
     segment_seconds: int = 2,
     duration_seconds: int | None = None,
+    use_vaapi: bool = False,
 ) -> list[str]:
     """Build a bounded 720p H.264/AAC rolling HLS FFmpeg command for HY300."""
     playlist = out_dir / "stream.m3u8"
     seg_pattern = out_dir / "seg_%05d.ts"
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
+    if use_vaapi:
+        cmd += ["-init_hw_device", f"vaapi=va:{VAAPI_DEVICE}"]
 
     if mode == "testcard":
         cmd += [
@@ -136,7 +206,6 @@ def build_ffmpeg_hls_command(
         if geometry is None:
             raise ValueError("x11 mode requires (x, y, width, height) geometry")
         x, y, w, h = geometry
-        # Ensure even dimensions for yuv420p H.264
         w = max(16, w - (w % 2))
         h = max(16, h - (h % 2))
         cmd += [
@@ -155,19 +224,32 @@ def build_ffmpeg_hls_command(
     if duration_seconds is not None:
         cmd += ["-t", str(int(duration_seconds))]
 
+    if use_vaapi:
+        cmd += [
+            "-vf", "scale='min(1280,iw)':-2,format=nv12,hwupload",
+            "-c:v", "h264_vaapi",
+            "-b:v", "3000k",
+            "-maxrate", "3600k",
+            "-bufsize", "6400k",
+            "-g", str(fps * segment_seconds),
+        ]
+    else:
+        cmd += [
+            "-vf", "scale='min(1280,iw)':-2,format=yuv420p",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-tune", "zerolatency",
+            "-profile:v", "baseline",
+            "-level", "3.1",
+            "-b:v", "2800k",
+            "-maxrate", "3200k",
+            "-bufsize", "6400k",
+            "-g", str(fps * segment_seconds),
+            "-keyint_min", str(fps * segment_seconds),
+            "-sc_threshold", "0",
+        ]
+
     cmd += [
-        "-vf", "scale='min(1280,iw)':-2,format=yuv420p",
-        "-c:v", "libx264",
-        "-preset", "ultrafast",
-        "-tune", "zerolatency",
-        "-profile:v", "baseline",
-        "-level", "3.1",
-        "-b:v", "2800k",
-        "-maxrate", "3200k",
-        "-bufsize", "6400k",
-        "-g", str(fps * segment_seconds),
-        "-keyint_min", str(fps * segment_seconds),
-        "-sc_threshold", "0",
         "-c:a", "aac",
         "-b:a", "128k",
         "-ar", "48000",
@@ -200,9 +282,14 @@ class CastSession:
     def start(self, **kwargs) -> None:
         if self.proc is not None and self.proc.poll() is None:
             raise RuntimeError("Cast session already running")
+        if kwargs.get("use_vaapi") == "auto":
+            kwargs["use_vaapi"] = detect_vaapi_h264()
         cmd = build_ffmpeg_hls_command(self.out_dir, **kwargs)
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         self.proc = subprocess.Popen(
             cmd,
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,

@@ -73,10 +73,12 @@ class BoundedAstraHTTPServer(ThreadingHTTPServer):
         ssl_context=None,
         cast_session: CastSession | None = None,
         cast_window_id: str | None = None,
+        cast_title: str = "",
     ):
         self.store = store
         self.cast_session = cast_session
         self.cast_window_id = cast_window_id
+        self.cast_title = cast_title
         self.sessions = sessions
         self.semaphore = threading.Semaphore(MAX_CONCURRENT)
         self._catalog_lock = threading.Lock()
@@ -105,7 +107,10 @@ class BoundedAstraHTTPServer(ThreadingHTTPServer):
 
     def get_catalog_bytes(self) -> bytes:
         with self._catalog_lock:
-            return json.dumps(self.catalog_dict, separators=(",", ":")).encode("utf-8")
+            payload = dict(self.catalog_dict)
+            payload["cast_active"] = self.cast_session is not None
+            payload["cast_title"] = (self.cast_title or "Laptop Window")[:120] if self.cast_session is not None else ""
+            return json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
 
 class AstraHandler(BaseHTTPRequestHandler):
@@ -409,6 +414,7 @@ def run_astra_server(
     check_isolation: bool = False,
     cast_session: CastSession | None = None,
     cast_window_id: str | None = None,
+    cast_title: str = "",
 ):
     verify_bind_host(host, check_interface=check_interface)
     if host == PROJLAB_IP and not use_tls:
@@ -430,6 +436,7 @@ def run_astra_server(
         ssl_context=ssl_ctx,
         cast_session=cast_session,
         cast_window_id=cast_window_id,
+        cast_title=cast_title,
     )
     srv.tls_info = tls_info
     try:

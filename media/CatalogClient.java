@@ -17,6 +17,7 @@ import java.security.cert.CertificateExpiredException;
 import java.security.cert.CertificateNotYetValidException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -45,7 +46,8 @@ import org.json.JSONObject;
  * No caller can supply a host or URL. Nothing here is logged, and tokens only ever appear in paths.
  *
  * Speaks to both servers: tools/media.py (v1: pair, catalog, ranges) and tools/astra_server.py
- * (schema 2: adds thumb, subtitles, progress, revoke). The v2-only calls are skipped on a v1 server.
+ * (schema 2: adds thumb, subtitles, progress, revoke, live cast). The v2-only calls are skipped on
+ * a v1 server; the cast calls are only reached once a catalog has announced cast_active.
  */
 final class CatalogClient {
     private static final String LOOPBACK = "127.0.0.1", PROJLAB = "10.77.42.1";
@@ -53,6 +55,13 @@ final class CatalogClient {
     private static final int MAX_ITEMS = 100, MAX_CATALOG = 262144, MAX_THUMB = 65536;
     private static final int MAX_SUBTITLES = 524288, MAX_CUES = 4000;
     private static final long MAX_MS = 48L * 3600 * 1000;
+    /** A 2 s 720p segment is about 0.8 MiB at the laptop's 3 Mbit/s; 8 MiB leaves room for bursts. */
+    private static final int MAX_CAST_SEGMENT = 8 * 1024 * 1024, MAX_CAST_PLAYLIST = 65536;
+    /** The only two shapes of live-cast file the laptop serves, as tools/cast.py SEGMENT_NAME_RE. */
+    static final Pattern CAST_ARTIFACT = Pattern.compile("(?:stream\\.m3u8|seg_[0-9]{1,6}\\.ts)");
+    /** The laptop's own allowlist (tools/cast.py ALLOWED_WINDOW_CONTROLS). Nothing else is ever sent. */
+    private static final Set<String> CAST_ACTIONS = new HashSet<>(Arrays.asList(
+            "play_pause", "seek_back", "seek_forward", "vol_up", "vol_down", "fullscreen"));
     private static final Pattern CODE = Pattern.compile("[0-9]{6}");
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{16,128}");
     private static final Pattern ITEM = Pattern.compile("[0-9a-f]{32}");
@@ -107,11 +116,17 @@ final class CatalogClient {
         final int schema;
         final List<Item> items;
         final List<String> continueWatchingIds;
+        /** The laptop is casting a window right now. False on a v1 server, which never says so. */
+        final boolean castActive;
+        final String castTitle;
 
-        Catalog(int schema, List<Item> items, List<String> continueWatchingIds) {
+        Catalog(int schema, List<Item> items, List<String> continueWatchingIds, boolean castActive,
+                String castTitle) {
             this.schema = schema;
             this.items = items;
             this.continueWatchingIds = continueWatchingIds;
+            this.castActive = castActive;
+            this.castTitle = castTitle;
         }
     }
 
@@ -308,7 +323,8 @@ final class CatalogClient {
                 if (validItem(id) && known.contains(id) && !resume.contains(id)) resume.add(id);
             }
             serverSchema = schema;
-            return new Catalog(schema, items, resume);
+            return new Catalog(schema, items, resume, reply.optBoolean("cast_active", false),
+                    clean(string(reply, "cast_title"), 120));
         } catch (JSONException e) {
             throw new IOException("Invalid catalog");
         } finally {
@@ -391,6 +407,29 @@ final class CatalogClient {
     static void revokeSession(String token) {
         if (serverSchema < 2 || !validToken(token)) return;
         send("/" + token + "/revoke", new byte[0]);
+    }
+
+    /**
+     * One live-cast file: the rolling playlist or a numbered MPEG-TS segment. It goes through
+     * open() like every other call, so it is pinned, proxy-free and never follows a redirect.
+     * CastRelay is the only caller: MediaPlayer cannot speak our pinned TLS itself.
+     */
+    static byte[] fetchCastArtifact(String token, String name) throws IOException {
+        if (!validToken(token)) throw new IOException("Invalid session");
+        if (name == null || !CAST_ARTIFACT.matcher(name).matches()) throw new IOException("Invalid cast artifact");
+        HttpURLConnection conn = open("/" + token + "/cast/" + name, "GET", 4000, 8000);
+        try {
+            if (conn.getResponseCode() != 200) throw new IOException("Unexpected status");
+            return bytes(conn, name.endsWith(".m3u8") ? MAX_CAST_PLAYLIST : MAX_CAST_SEGMENT);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    /** Best effort. One allowlisted key for the cast window; the laptop rate-limits and re-checks it. */
+    static void sendCastControl(String token, String action) {
+        if (!validToken(token) || action == null || !CAST_ACTIONS.contains(action)) return;
+        send("/" + token + "/cast/control", ("{\"action\":\"" + action + "\"}").getBytes(StandardCharsets.UTF_8));
     }
 
     private static void send(String path, byte[] body) {

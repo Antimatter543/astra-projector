@@ -28,6 +28,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import astra_server
+import cast
 import library
 import remote
 import tls_session
@@ -148,6 +149,13 @@ DASHBOARD_HTML = """<!doctype html>
         <button id="btnRotate" onclick="api('/api/rotate', {})" disabled>New Code</button>
         <button class="danger" id="btnStop" onclick="api('/api/stop', {})" disabled>Stop &amp; Revoke</button>
       </div>
+      <div class="row" style="margin-top:10px;">
+        <select id="winSelect" style="flex:1;min-width:160px;background:#091c2a;color:var(--ink);border:1px solid var(--border);border-radius:10px;padding:8px;">
+          <option value="">Refresh to list laptop windows…</option>
+        </select>
+        <button onclick="loadWindows()">Windows</button>
+        <button id="btnCast" onclick="toggleCast()" disabled>Cast Window</button>
+      </div>
       <div class="status" id="srvStatus">Ready. Add approved videos below, then start a session.</div>
     </section>
 
@@ -203,6 +211,22 @@ async function api(path, payload) {
   return data;
 }
 async function startSession(mode) { await api('/api/start', {mode}); }
+let castActive = false;
+async function loadWindows() {
+  const res = await fetch('/api/windows');
+  if (!res.ok) return;
+  const d = await res.json();
+  const sel = document.getElementById('winSelect');
+  sel.innerHTML = d.windows.length
+    ? d.windows.map(w => `<option value="${esc(w.window_id)}">${esc(w.name)} (${w.width}x${w.height})</option>`).join('')
+    : '<option value="">No visible laptop windows found</option>';
+}
+async function toggleCast() {
+  if (castActive) { await api('/api/cast/stop', {}); return; }
+  const wid = document.getElementById('winSelect').value;
+  if (!wid) { await loadWindows(); return; }
+  await api('/api/cast/start', {window_id: wid});
+}
 async function addMedia() {
   const el = document.getElementById('addPath');
   if (!el.value.trim()) return;
@@ -234,6 +258,10 @@ async function refresh() {
   document.getElementById('btnRotate').disabled = !s.active;
   document.getElementById('btnAutoPair').disabled = !(s.active && s.pair_code);
   document.getElementById('btnStop').disabled = !s.active;
+  castActive = !!s.cast_active;
+  const bc = document.getElementById('btnCast');
+  bc.disabled = !s.active;
+  bc.textContent = castActive ? 'Stop Cast' : 'Cast Window';
   if (s.status) document.getElementById('srvStatus').textContent = s.status;
   const cards = document.getElementById('cards');
   if (!s.items.length) {
@@ -271,6 +299,7 @@ class DashboardController:
         self._srv = None
         self._srv_thread = None
         self._adb_target = None
+        self._cast_session = None
         self._mode = "idle"
         self._status = "Ready."
 
@@ -287,6 +316,7 @@ class DashboardController:
             pin = self._srv.tls_info["short_pin"] if (active and self._srv.tls_info) else None
             return {
                 "active": active,
+                "cast_active": self._cast_session is not None,
                 "mode": self._mode,
                 "pair_code": code,
                 "short_pin": pin,
@@ -364,8 +394,56 @@ class DashboardController:
         with self.lock:
             self._status = "Sent pairing code to Astra Media on projector."
 
+    def start_cast(self, window_id: str) -> None:
+        if not isinstance(window_id, str) or not window_id.isdigit():
+            raise ValueError("Invalid window_id")
+        with self.lock:
+            if self._srv is None:
+                raise RuntimeError("Start a media session first")
+            if self._cast_session is not None:
+                self._cast_session.stop()
+                self._cast_session = None
+            if self.preview:
+                self._status = "Preview: cast started"
+                return
+        wins = [w for w in cast.list_x11_windows() if w["window_id"] == window_id]
+        if not wins:
+            raise ValueError("Selected window is no longer visible")
+        win = wins[0]
+        cs = cast.CastSession()
+        try:
+            cs.start(mode="x11", geometry=(win["x"], win["y"], win["width"], win["height"]),
+                     audio_source=cast.detect_desktop_audio_source(), use_vaapi="auto")
+            cs.wait_ready(timeout=10.0)
+        except Exception:
+            cs.stop()
+            raise
+        with self.lock:
+            if self._srv is None:
+                cs.stop()
+                return
+            self._cast_session = cs
+            self._srv.cast_session = cs
+            self._srv.cast_window_id = win["window_id"]
+            self._srv.cast_title = win["name"]
+            self._status = f"Casting window: {win['name']}"
+
+    def stop_cast(self) -> None:
+        with self.lock:
+            if self._cast_session is not None:
+                self._cast_session.stop()
+                self._cast_session = None
+            if self._srv is not None:
+                self._srv.cast_session = None
+                self._srv.cast_window_id = None
+                self._srv.cast_title = ""
+            self._status = "Stopped window cast."
+
     def stop(self) -> None:
         with self.lock:
+            if self._cast_session is not None:
+                self._cast_session.stop()
+                self._cast_session = None
             if self._adb_target:
                 try:
                     subprocess.run(
@@ -443,6 +521,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/state":
             self._send_json(200, self.server.controller.state())
             return
+        if parsed.path == "/api/windows":
+            wins = [] if self.server.controller.preview else cast.list_x11_windows()
+            self._send_json(200, {"windows": wins})
+            return
         if parsed.path.startswith("/api/thumb/"):
             lib_id = parsed.path.removeprefix("/api/thumb/")
             if len(lib_id) == 32 and all(c in "0123456789abcdef" for c in lib_id):
@@ -490,6 +572,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True})
             elif path == "/api/autopair":
                 ctrl.autopair_projector()
+                self._send_json(200, {"ok": True})
+            elif path == "/api/cast/start":
+                ctrl.start_cast(body.get("window_id", ""))
+                self._send_json(200, {"ok": True})
+            elif path == "/api/cast/stop":
+                ctrl.stop_cast()
                 self._send_json(200, {"ok": True})
             elif path == "/api/clear-history":
                 n = ctrl.store.clear_history()

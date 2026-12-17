@@ -353,6 +353,7 @@ class CompanionWindow(QWidget):
             self._cast_session = None
             self._srv.cast_session = None
             self._srv.cast_window_id = None
+            self._srv.cast_title = ""
             self.btn_cast.setText("Cast Laptop Window")
             self.status_label.setText("Stopped laptop window cast.")
             return
@@ -367,7 +368,9 @@ class CompanionWindow(QWidget):
         win = windows[labels.index(choice)]
         cs = cast.CastSession()
         try:
-            cs.start(mode="x11", geometry=(win["x"], win["y"], win["width"], win["height"]))
+            audio = cast.detect_desktop_audio_source()
+            cs.start(mode="x11", geometry=(win["x"], win["y"], win["width"], win["height"]),
+                     audio_source=audio, use_vaapi="auto")
             cs.wait_ready(timeout=10.0)
         except Exception as exc:
             cs.stop()
@@ -376,6 +379,7 @@ class CompanionWindow(QWidget):
         self._cast_session = cs
         self._srv.cast_session = cs
         self._srv.cast_window_id = win["window_id"]
+        self._srv.cast_title = win["name"]
         self.btn_cast.setText("Stop Window Cast")
         self.status_label.setText(f"Casting selected window: {win['name']}")
 

@@ -43,5 +43,14 @@ class CastTests(unittest.TestCase):
             )
 
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires ffmpeg")
+    def test_vaapi_auto_hls(self):
+        with cast.CastSession() as session:
+            session.start(mode="testcard", fps=15, segment_seconds=1, duration_seconds=3, use_vaapi="auto")
+            playlist = session.wait_ready(timeout=12.0)
+            self.assertTrue(playlist.is_file())
+            self.assertIn(b"#EXTM3U", session.read_artifact("stream.m3u8"))
+
+
 if __name__ == "__main__":
     unittest.main()
