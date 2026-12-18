@@ -24,6 +24,7 @@ SERVICES = (
     "com.htc.htcbluetoothremotecontrol/com.htc.bluetoothremotecontrol.service.RemoteControlService",
 )
 HOME = "com.htc.luminaos/.activity.MainActivity"
+ALLOWED_HOMES = (HOME, "local.astra.screen/.Home")
 PRIVATE = ROOT / "private"
 BACKUP = PRIVATE / "guard-original"
 
@@ -76,7 +77,7 @@ class Device:
     def health(self):
         home = self.shell("cmd package resolve-activity --brief -a android.intent.action.MAIN"
                           " -c android.intent.category.HOME")
-        require(home.endswith(HOME), "Unexpected home activity")
+        require(any(home.endswith(h) for h in ALLOWED_HOMES), "Unexpected home activity")
         services = self.shell("dumpsys activity services | grep 'ServiceRecord{'")
         for service in SERVICES:
             require(service in services, "Missing control service " + service)

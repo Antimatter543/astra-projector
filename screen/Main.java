@@ -131,9 +131,16 @@ public final class Main extends Activity {
                 ResolveInfo e = entries.get(focus);
                 open(new Intent(Intent.ACTION_MAIN).setClassName(e.activityInfo.packageName, e.activityInfo.name));
             } else if (focus == 3) showApps();
+            else if (focus == 0) open(library());
             else if (focus == 5) open(projector());
             else open(actions[focus]);
             return true;
+        }
+
+        /** Astra Media player when installed, falling back to the built-in offline library preview. */
+        Intent library() {
+            Intent media = component("local.astra.media", ".Main");
+            return getPackageManager().resolveActivity(media, 0) != null ? media : actions[0];
         }
 
         /** LuminaOS first, then the MagCubic build of the same settings screen. */
