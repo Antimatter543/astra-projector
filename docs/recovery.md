@@ -43,5 +43,7 @@ Cross-checked against upstream H726 / HY350 BadBox teardowns and verified on thi
 | `com.softwinner.update` | `7c6dd33ee6db635a` | Vendor OTA updater |
 | `android.rockchip.update.service` | `e994015011f09622` | Vendor OTA updater service |
 | `com.android.toofifi` | `3a49c8d99b2b53fc` | `HanYingH713TVApp_HY` adware package (sibling `com.toofifi.lineserver` was already disabled) |
+| `com.mphotool.dlna` | `07ad84cec6d446d4` | Unused third-party DLNA receiver (~68 MB RSS + constant SSDP multicast chatter) |
+| `com.mphotool.airplay` | `dee327ff4c2c65bd` | Unused third-party AirPlay receiver (~56 MB RSS + mDNS beacons) |
 
 All hardware controls (LuminaOS Home, `AstraSettings`, HDMI `com.softwinner.vis`, autofocus/keystone `com.hysd.vafocus`, manual focus `com.htc.closedialog`, and Bluetooth remote) passed `tools/guard.py status` immediately afterwards. Undo any package via `adb -P 5041 -s 10.77.42.10:5555 shell pm enable <package>`.
