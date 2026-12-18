@@ -18,7 +18,7 @@ final class SessionStore {
     }
 
     private static final Pattern FULL_PIN = Pattern.compile("[0-9a-f]{64}");
-    private static volatile Mode mode = Mode.LOOPBACK_HTTP;
+    private static volatile Mode mode = bakedPin() != null ? Mode.PROJLAB_TLS : Mode.LOOPBACK_HTTP;
     private static volatile String sessionToken;
     /**
      * A pin the viewer typed: the first 48 bits of SHA-256(DER SPKI) as 12 lowercase hex chars,

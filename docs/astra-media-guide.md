@@ -90,3 +90,17 @@ python3 -B tools/test_astra_server.py -v
 python3 -B tools/test_cast.py -v
 QT_QPA_PLATFORM=offscreen /usr/bin/python3 -B tools/test_companion.py -v
 ```
+
+## Live Projector Traffic Monitor (`tools/netwatch.py`)
+
+Want to see whenever the isolated projector tries to reach an external IP, DNS server, or unauthorized laptop port while `nftables` drops it?
+
+```bash
+# Instant nftables drop-counter snapshot
+sudo python3 -B tools/netwatch.py
+
+# Live snitch feed (hiding routine local SSDP/mDNS multicast chatter)
+sudo python3 -B tools/netwatch.py --live --hide-multicast
+```
+
+Pin-baked local builds of `AstraMedia.apk` default straight to **Direct TLS (`10.77.42.1:18443`)**, so everyday movie playback and Live Cast need **zero ADB / Wireless Debugging** once installed. You can also save an 8–63 character local hotspot passphrase in `private/hotspot.psk` (`chmod 600`, gitignored) so `tools/hotspot.sh` reuses it and the projector auto-connects on boot without re-typing.

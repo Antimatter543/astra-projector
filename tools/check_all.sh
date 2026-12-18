@@ -20,6 +20,7 @@ python3 -B tools/test_astra_server.py
 python3 -B tools/test_cast.py
 python3 -B tools/test_security_boundaries.py
 python3 -B tools/test_web_dashboard.py
+python3 -B tools/test_netwatch.py
 QT_QPA_PLATFORM=offscreen /usr/bin/python3 -B tools/test_remote.py
 QT_QPA_PLATFORM=offscreen /usr/bin/python3 -B tools/test_companion.py
 

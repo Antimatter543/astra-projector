@@ -32,3 +32,16 @@ If the custom screen misbehaves, press Home. If needed, remove **Astra Home** th
 ## After the next ordinary power cycle
 
 Keep home Wi-Fi disconnected. Confirm source, alignment, focus, sound and remote buttons. Use the [reconnection diagram](architecture.md) and run status and inventory again. Watch for re-enabled packages, a changed build or new packages. Treat missing apps as a reason to recheck the firmware, not a reason to run a batch cleanup. A factory reset could erase pairing and restore unwanted software.
+
+## Additional reversible disables · 18 December 2026
+
+Cross-checked against upstream H726 / HY350 BadBox teardowns and verified on this unit before disabling for user 0 (pre-change `dumpsys package` snapshots saved locally in `private/guard-extra-20261218/`):
+
+| Package | SHA-256 prefix | Reason |
+|---|---|---|
+| `com.htc.htcotaupdate` | `84ff4e3552d09f93` | Unencrypted HTTP OTA updater capable of reinstalling removed vendor packages |
+| `com.softwinner.update` | `7c6dd33ee6db635a` | Vendor OTA updater |
+| `android.rockchip.update.service` | `e994015011f09622` | Vendor OTA updater service |
+| `com.android.toofifi` | `3a49c8d99b2b53fc` | `HanYingH713TVApp_HY` adware package (sibling `com.toofifi.lineserver` was already disabled) |
+
+All hardware controls (LuminaOS Home, `AstraSettings`, HDMI `com.softwinner.vis`, autofocus/keystone `com.hysd.vafocus`, manual focus `com.htc.closedialog`, and Bluetooth remote) passed `tools/guard.py status` immediately afterwards. Undo any package via `adb -P 5041 -s 10.77.42.10:5555 shell pm enable <package>`.
