@@ -76,6 +76,8 @@ final class CatalogClient {
     private static final Object TLS_LOCK = new Object();
     private static String cachedPin;
     private static SSLSocketFactory cachedFactory;
+    private static String cachedVerifierKey;
+    private static HostnameVerifier cachedVerifier;
 
     /** Schema announced by the paired server. Below 2 the v2-only endpoints are never called. */
     private static volatile int serverSchema;
@@ -190,9 +192,24 @@ final class CatalogClient {
             if (!validPin(pin) || !(conn instanceof HttpsURLConnection)) throw new IOException("Invalid pin");
             HttpsURLConnection https = (HttpsURLConnection) conn;
             https.setSSLSocketFactory(pinned(pin));
-            // The certificate is self-signed for an IP, so the stock verifier is not used. Only the
-            // configured IP passes, and the key is checked against the pin a second time here.
-            https.setHostnameVerifier(new HostnameVerifier() {
+            // Cache the HostnameVerifier alongside SSLSocketFactory so Android OkHttp reuses the
+            // warm pinned-TLS keep-alive socket instead of handshaking on every Range block.
+            https.setHostnameVerifier(pinnedVerifier(host, pin));
+        }
+        conn.setInstanceFollowRedirects(false);
+        conn.setUseCaches(false);
+        conn.setConnectTimeout(connectMs);
+        conn.setReadTimeout(readMs);
+        conn.setRequestMethod(method);
+        conn.setRequestProperty("Accept-Encoding", "identity");
+        return conn;
+    }
+
+    private static HostnameVerifier pinnedVerifier(final String host, final String pin) {
+        final String key = host + "|" + pin;
+        synchronized (TLS_LOCK) {
+            if (cachedVerifier != null && key.equals(cachedVerifierKey)) return cachedVerifier;
+            cachedVerifier = new HostnameVerifier() {
                 @Override public boolean verify(String hostname, SSLSession session) {
                     if (!host.equals(hostname)) return false;
                     try {
@@ -203,15 +220,10 @@ final class CatalogClient {
                         return false;
                     }
                 }
-            });
+            };
+            cachedVerifierKey = key;
+            return cachedVerifier;
         }
-        conn.setInstanceFollowRedirects(false);
-        conn.setUseCaches(false);
-        conn.setConnectTimeout(connectMs);
-        conn.setReadTimeout(readMs);
-        conn.setRequestMethod(method);
-        conn.setRequestProperty("Accept-Encoding", "identity");
-        return conn;
     }
 
     private static SSLSocketFactory pinned(String pin) throws IOException {

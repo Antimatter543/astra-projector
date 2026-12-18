@@ -117,8 +117,27 @@ class AstraHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def setup(self):
-        self.request.settimeout(6)
+        self.request.settimeout(12)
+        self._keepalive_requests = 0
         super().setup()
+
+    def _want_keep_alive(self) -> bool:
+        if self.request_version != "HTTP/1.1":
+            return False
+        conn = (self.headers.get("Connection") or "").lower()
+        if "close" in conn:
+            return False
+        self._keepalive_requests += 1
+        return self._keepalive_requests < 200
+
+    def _send_connection_header(self, allow_keepalive: bool = False) -> None:
+        if allow_keepalive and self._want_keep_alive():
+            self.close_connection = False
+            self.send_header("Connection", "keep-alive")
+            self.send_header("Keep-Alive", "timeout=12, max=200")
+        else:
+            self.close_connection = True
+            self.send_header("Connection", "close")
 
     def log_message(self, *args):
         pass  # Never log paths containing session tokens.
@@ -129,7 +148,7 @@ class AstraHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Connection", "close")
+        self._send_connection_header(allow_keepalive=False)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -316,7 +335,7 @@ class AstraHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(blob)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Connection", "close")
+            self._send_connection_header(allow_keepalive=True)
             self.end_headers()
             if self.command == "GET":
                 self.wfile.write(blob)
@@ -332,7 +351,7 @@ class AstraHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "image/jpeg")
             self.send_header("Content-Length", str(len(thumb)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Connection", "close")
+            self._send_connection_header(allow_keepalive=True)
             self.end_headers()
             if self.command == "GET":
                 self.wfile.write(thumb)
@@ -385,7 +404,7 @@ class AstraHandler(BaseHTTPRequestHandler):
                 self.send_header("Accept-Ranges", "bytes")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(end - start + 1))
-                self.send_header("Connection", "close")
+                self._send_connection_header(allow_keepalive=True)
                 self.end_headers()
                 if self.command == "GET":
                     pos = start
