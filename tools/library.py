@@ -521,39 +521,53 @@ class MediaLibraryStore:
             except OSError:
                 pass
 
+    @staticmethod
+    def _build_transcode_cmds(src: Path, tmp: Path, strategy: str) -> list[list[str]]:
+        if strategy == "remux":
+            return [[
+                "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src),
+                "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", str(tmp),
+            ]]
+        cmds: list[list[str]] = []
+        if not os.environ.get("ASTRA_DISABLE_VAAPI") and os.path.exists("/dev/dri/renderD128"):
+            cmds.append([
+                "ffmpeg", "-v", "error", "-nostdin", "-y",
+                "-init_hw_device", "vaapi=va:/dev/dri/renderD128",
+                "-i", str(src),
+                "-map", "0:v:0", "-map", "0:a:0?",
+                "-vf", "scale='min(1280,iw)':-2,format=nv12,hwupload",
+                "-c:v", "h264_vaapi", "-qp", "22",
+                "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+                "-movflags", "+faststart", str(tmp),
+            ])
+        cmds.append([
+            "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            "-vf", "scale='min(1280,iw)':-2,format=yuv420p",
+            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart", str(tmp),
+        ])
+        return cmds
+
     def _transcode_into_cache(self, src: Path, strategy: str, cache_key: str, dest: Path) -> Path:
         tmp = self.cache_dir / f".{cache_key}.{secrets.token_hex(4)}.mp4"
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src)]
-        if strategy == "remux":
-            cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", str(tmp)]
-        else:
-            cmd += [
-                "-map",
-                "0:v:0",
-                "-map",
-                "0:a:0?",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "22",
-                "-vf",
-                "scale='min(1280,iw)':-2",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "160k",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                "-movflags",
-                "+faststart",
-                str(tmp),
-            ]
+        cmds = self._build_transcode_cmds(src, tmp, strategy)
+        last_exc: Exception | None = None
         try:
-            subprocess.run(cmd, check=True, timeout=600, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for cmd in cmds:
+                try:
+                    subprocess.run(cmd, check=True, timeout=600, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    last_exc = None
+                    break
+                except subprocess.CalledProcessError as exc:
+                    last_exc = exc
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            if last_exc is not None:
+                raise last_exc
             os.chmod(tmp, 0o600)
             os.replace(tmp, dest)
             return dest
